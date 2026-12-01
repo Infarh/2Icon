@@ -1,0 +1,307 @@
+using System.Globalization;
+using System.Text;
+using SkiaSharp;
+
+namespace TwoIcon;
+
+internal sealed class CliOptions
+{
+    public List<string> Inputs { get; } = [];
+    public string? Output { get; set; }
+    public int[] Sizes { get; set; } = [16, 24, 32, 48, 64, 128, 256];
+    public SKColor Background { get; set; } = SKColors.Transparent;
+    public float Padding { get; set; }
+    public FitMode Fit { get; set; } = FitMode.Contain;
+    public FrameFormat? ForcedFormat { get; set; }
+    public bool Verbose { get; set; }
+}
+
+internal static class Cli
+{
+    private const string ProductName = "2Icon";
+
+    public static int Run(string[] args)
+    {
+        if (args.Length == 0 || args.Contains("-h") || args.Contains("--help") || args.Contains("-?"))
+        {
+            PrintUsage(Console.Out);
+            return args.Length == 0 ? 1 : 0;
+        }
+
+        CliOptions options;
+        try
+        {
+            options = Parse(args);
+        }
+        catch (ArgumentException ex)
+        {
+            Console.Error.WriteLine($"{ProductName}: {ex.Message}");
+            Console.Error.WriteLine($"Run '{ProductName} --help' for usage.");
+            return 2;
+        }
+
+        if (options.Output is not null && options.Inputs.Count > 1 && !IsDirectory(options.Output))
+        {
+            Console.Error.WriteLine($"{ProductName}: --output accepts a file name only for a single input; " +
+                                    "pass an existing directory to convert several files at once.");
+            return 2;
+        }
+
+        var failures = 0;
+        var produced = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var input in options.Inputs)
+        {
+            try
+            {
+                Convert(input, options, produced);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
+                                           or NotSupportedException or InvalidDataException
+                                           or InvalidOperationException)
+            {
+                Console.Error.WriteLine($"{ProductName}: {input}: {ex.Message}");
+                failures++;
+            }
+        }
+
+        return failures == 0 ? 0 : 1;
+    }
+
+    private static void Convert(string input, CliOptions options, HashSet<string> produced)
+    {
+        var outputPath = ResolveOutputPath(input, options);
+        var fullOutputPath = Path.GetFullPath(outputPath);
+
+        if (!produced.Add(fullOutputPath))
+        {
+            Console.Error.WriteLine($"{ProductName}: warning: {outputPath} was already written in this run " +
+                                    "(several inputs share the same file name); it will be overwritten.");
+        }
+
+        using var source = IconSource.Load(input);
+
+        if (options.Verbose)
+            Console.WriteLine($"{input}: aspect {source.AspectRatio.ToString("0.###", CultureInfo.InvariantCulture)}");
+
+        var frames = new List<IcoFrame>(options.Sizes.Length);
+        foreach (var size in options.Sizes)
+        {
+            using var bitmap = IconRenderer.Render(source, size, options.Fit, options.Padding, options.Background);
+            var format = options.ForcedFormat ?? (size >= 256 ? FrameFormat.Png : FrameFormat.Bmp);
+            var data = format == FrameFormat.Png ? IcoWriter.EncodePng(bitmap) : IcoWriter.EncodeDib(bitmap);
+            frames.Add(new IcoFrame(size, size, format, data));
+        }
+
+        var directory = Path.GetDirectoryName(outputPath);
+        if (!string.IsNullOrEmpty(directory))
+            Directory.CreateDirectory(directory);
+
+        File.WriteAllBytes(outputPath, IcoWriter.Build(frames));
+
+        var sizeList = string.Join(", ", frames.Select(f => f.Width));
+        Console.WriteLine($"{outputPath}  [{sizeList}]  {new FileInfo(outputPath).Length:N0} bytes");
+    }
+
+    private static bool IsDirectory(string path) =>
+        Directory.Exists(path) ||
+        path.EndsWith(Path.DirectorySeparatorChar) ||
+        path.EndsWith(Path.AltDirectorySeparatorChar);
+
+    private static string ResolveOutputPath(string input, CliOptions options)
+    {
+        var defaultName = Path.GetFileNameWithoutExtension(input) + ".ico";
+
+        if (options.Output is null)
+            return Path.ChangeExtension(input, ".ico")!;
+
+        return IsDirectory(options.Output)
+            ? Path.Combine(options.Output, defaultName)
+            : options.Output;
+    }
+
+    private static CliOptions Parse(string[] args)
+    {
+        var options = new CliOptions();
+        var inputs = new List<string>();
+
+        for (var i = 0; i < args.Length; i++)
+        {
+            var arg = args[i];
+            string Next(string name) => i + 1 < args.Length
+                ? args[++i]
+                : throw new ArgumentException($"{name} requires a value.");
+
+            switch (arg)
+            {
+                case "-o":
+                case "--output":
+                    options.Output = Next(arg);
+                    break;
+
+                case "-s":
+                case "--sizes":
+                    options.Sizes = ParseSizes(Next(arg));
+                    break;
+
+                case "-b":
+                case "--background":
+                    options.Background = ParseColor(Next(arg));
+                    break;
+
+                case "-p":
+                case "--padding":
+                    options.Padding = ParsePadding(Next(arg));
+                    break;
+
+                case "-f":
+                case "--fit":
+                    options.Fit = ParseFit(Next(arg));
+                    break;
+
+                case "--png":
+                    options.ForcedFormat = FrameFormat.Png;
+                    break;
+
+                case "--bmp":
+                    options.ForcedFormat = FrameFormat.Bmp;
+                    break;
+
+                case "-v":
+                case "--verbose":
+                    options.Verbose = true;
+                    break;
+
+                case "-h":
+                case "--help":
+                case "-?":
+                    PrintUsage(Console.Out);
+                    Environment.Exit(0);
+                    break;
+
+                default:
+                    if (arg.StartsWith('-') && arg.Length > 1)
+                        throw new ArgumentException($"Unknown option '{arg}'.");
+                    inputs.Add(arg);
+                    break;
+            }
+        }
+
+        if (inputs.Count == 0)
+            throw new ArgumentException("No input files specified.");
+
+        foreach (var input in inputs)
+        {
+            if (!File.Exists(input))
+                throw new ArgumentException($"File not found: {input}");
+        }
+
+        options.Inputs.AddRange(inputs);
+        return options;
+    }
+
+    private static int[] ParseSizes(string value)
+    {
+        var sizes = new SortedSet<int>();
+        foreach (var part in value.Split([',', ';', ' '], StringSplitOptions.RemoveEmptyEntries))
+        {
+            var token = part.Trim().TrimEnd('x', 'X');
+            if (!int.TryParse(token, NumberStyles.Integer, CultureInfo.InvariantCulture, out var size))
+                throw new ArgumentException($"'{part}' is not a valid size.");
+
+            if (size is < 1 or > 256)
+                throw new ArgumentException($"Size {size} is out of range; an .ico frame must be 1..256 pixels.");
+
+            sizes.Add(size);
+        }
+
+        if (sizes.Count == 0)
+            throw new ArgumentException("At least one size is required.");
+
+        return [.. sizes];
+    }
+
+    private static float ParsePadding(string value)
+    {
+        if (!float.TryParse(value.TrimEnd('%'), NumberStyles.Float, CultureInfo.InvariantCulture, out var padding))
+            throw new ArgumentException($"'{value}' is not a valid padding value.");
+
+        if (value.TrimEnd().EndsWith('%'))
+            padding /= 100f;
+
+        if (padding is < 0f or > 0.45f)
+            throw new ArgumentException("Padding must be between 0 and 45% of the frame size.");
+
+        return padding;
+    }
+
+    private static FitMode ParseFit(string value) => value.ToLowerInvariant() switch
+    {
+        "contain" or "fit" => FitMode.Contain,
+        "cover" or "fill" => FitMode.Cover,
+        "stretch" => FitMode.Stretch,
+        _ => throw new ArgumentException($"Unknown fit mode '{value}'; use contain, cover or stretch."),
+    };
+
+    private static SKColor ParseColor(string value)
+    {
+        var text = value.Trim();
+
+        if (text.Equals("none", StringComparison.OrdinalIgnoreCase) ||
+            text.Equals("transparent", StringComparison.OrdinalIgnoreCase))
+            return SKColors.Transparent;
+
+        if (text.StartsWith('#') || text.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
+        {
+            var hex = text.TrimStart('#');
+            if (hex.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
+                hex = hex[2..];
+
+            if (hex.Length is 3)
+                hex = string.Concat(hex.Select(c => new string(c, 2)));
+
+            if (hex.Length is 6 && uint.TryParse(hex, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var rgb))
+                return new SKColor((byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb);
+
+            if (hex.Length is 8 && uint.TryParse(hex, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var argb))
+                return new SKColor((byte)(argb >> 16), (byte)(argb >> 8), (byte)argb, (byte)(argb >> 24));
+        }
+
+        if (SKColor.TryParse(text, out var named))
+            return named;
+
+        throw new ArgumentException($"'{value}' is not a valid colour; use a name, #RRGGBB or #AARRGGBB.");
+    }
+
+    private static void PrintUsage(TextWriter writer)
+    {
+        var text = new StringBuilder()
+            .AppendLine($"{ProductName} {typeof(Cli).Assembly.GetName().Version?.ToString(3)} - build multi-resolution .ico files from PNG, BMP and SVG.")
+            .AppendLine()
+            .AppendLine("Usage:")
+            .AppendLine($"  {ProductName} <input>... [-o <file|dir>] [-s <sizes>] [-b <colour>] [-p <padding>] [-f <fit>] [--png|--bmp]")
+            .AppendLine()
+            .AppendLine("Options:")
+            .AppendLine("  -o, --output <path>   Output .ico file, or an existing directory to place results in.")
+            .AppendLine("                        Default: next to each input, with the .ico extension.")
+            .AppendLine("  -s, --sizes <list>    Comma-separated frame sizes in pixels (1..256).")
+            .AppendLine("                        Default: 16,24,32,48,64,128,256")
+            .AppendLine("  -b, --background <c>  Fill colour behind the artwork, e.g. #FFFFFF. Default: transparent.")
+            .AppendLine("  -p, --padding <n>     Padding around the artwork, as a fraction (0.1) or percent (10%). Default: 0")
+            .AppendLine("  -f, --fit <mode>      How non-square artwork fills the square frame:")
+            .AppendLine("                        contain (default), cover, stretch")
+            .AppendLine("      --png             Store every frame as PNG.")
+            .AppendLine("      --bmp             Store every frame as 32-bit DIB (best compatibility).")
+            .AppendLine("                        Default: DIB below 256 px, PNG for 256 px.")
+            .AppendLine("  -v, --verbose         Print extra details.")
+            .AppendLine("  -h, --help            Show this help.")
+            .AppendLine()
+            .AppendLine("Examples:")
+            .AppendLine($"  {ProductName} logo.svg")
+            .AppendLine($"  {ProductName} app.png -s 16,32,48,256")
+            .AppendLine($"  {ProductName} *.png -o icons")
+            .AppendLine($"  {ProductName} logo.svg -b #0B1F33 -p 8%")
+            .AppendLine()
+            .AppendLine("SVG artwork is rasterised directly at every frame size, so vector icons stay sharp.");
+        writer.Write(text);
+    }
+}
