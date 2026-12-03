@@ -1,0 +1,26 @@
+# Build output
+[Bb]in/
+[Oo]bj/
+
+# Release / publish artifacts
+[Pp]ublish/
+artifacts/
+*.nupkg
+*.snupkg
+
+# IDE and tooling
+.vs/
+.vscode/
+*.user
+*.suo
+*.DotSettings.user
+
+# Test and coverage output
+TestResults/
+*.trx
+coverage*.json
+coverage*.xml
+
+# OS files
+.DS_Store
+Thumbs.db
