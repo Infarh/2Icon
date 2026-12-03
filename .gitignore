@@ -4,6 +4,7 @@
 
 # Release / publish artifacts
 [Pp]ublish/
+[Rr]elease/
 artifacts/
 *.nupkg
 *.snupkg

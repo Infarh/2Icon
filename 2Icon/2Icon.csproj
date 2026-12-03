@@ -8,6 +8,20 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
 
+  <PropertyGroup>
+    <Version>1.$([System.DateTime]::UtcNow.AddHours(3).ToString("yy.Mdd.Hmm"))</Version>
+
+    <IsAotCompatible>true</IsAotCompatible>
+
+    <PublishAot>true</PublishAot>
+    <StripSymbols>true</StripSymbols>
+
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <OptimizationPreference>Size</OptimizationPreference>
+
+    <EventSourceSupport>false</EventSourceSupport>
+  </PropertyGroup>
+
   <ItemGroup>
     <PackageReference Include="SkiaSharp" Version="4.158.0" />
     <PackageReference Include="Svg.Skia" Version="5.2.4" />

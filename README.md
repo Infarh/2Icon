@@ -21,7 +21,7 @@
 
 - Windows;
 - .NET 11 SDK для сборки проекта;
-- опубликованная версия программы требует установленный .NET 11 Runtime.
+- релизная сборка self-contained и не требует установленного .NET Runtime.
 
 ## Сборка
 
@@ -31,20 +31,30 @@
 dotnet build .\2Icon.slnx -c Release
 ```
 
-Публикация для Windows x64:
+Публикация релизной сборки (один self-contained `.exe`):
+
+```powershell
+.\release.bat
+```
+
+Скрипт публикует single-file + trimming: `PublishSingleFile`,
+`IncludeNativeLibrariesForSelfExtract`, `PublishTrimmed` с `TrimMode=full` и
+сжатие в single-file. Готовый файл: `release\2Icon.exe` (~20 МБ), рядом с ним
+ничего не требуется.
+
+Опубликовать вручную через профиль:
 
 ```powershell
 dotnet publish .\2Icon\2Icon.csproj `
   -c Release `
   -r win-x64 `
-  --self-contained false
+  -p:PublishProfile=FolderProfile `
+  -o .\release
 ```
 
-Результат публикации будет расположен в каталоге:
-
-```text
-2Icon\bin\Release\net11.0\win-x64\publish\
-```
+Native AOT в профиле отключён (`PublishAot=false`): он даёт exe меньшего размера,
+но нативные библиотеки SkiaSharp всё равно остаются отдельными DLL, то есть
+единого файла не получается.
 
 ## Использование
 
