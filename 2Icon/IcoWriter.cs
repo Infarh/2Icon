@@ -3,23 +3,32 @@ using SkiaSharp;
 
 namespace TwoIcon;
 
+/// <summary>Формат хранения кадра внутри <c>.ico</c>.</summary>
 internal enum FrameFormat
 {
-    /// <summary>Uncompressed 32-bit DIB (BITMAPINFOHEADER + XOR bitmap + AND mask).</summary>
+    /// <summary>Несжатый 32-битный DIB (BITMAPINFOHEADER + XOR-битмап + AND-маска).</summary>
     Bmp,
 
-    /// <summary>PNG-encoded frame, supported by Windows Vista and later.</summary>
+    /// <summary>Кадр в формате PNG, поддерживается Windows Vista и новее.</summary>
     Png,
 }
 
+/// <summary>Один кадр иконки: размеры, формат и закодированные данные.</summary>
+/// <param name="Width">Ширина кадра в пикселях.</param>
+/// <param name="Height">Высота кадра в пикселях.</param>
+/// <param name="Format">Формат закодированных данных.</param>
+/// <param name="Data">Закодированные данные кадра.</param>
 internal sealed record IcoFrame(int Width, int Height, FrameFormat Format, byte[] Data);
 
-/// <summary>Builds the binary layout of a Windows <c>.ico</c> container.</summary>
+/// <summary>Собирает двоичную структуру контейнера Windows <c>.ico</c>.</summary>
 internal static class IcoWriter
 {
     private const int HeaderSize = 6;
     private const int EntrySize = 16;
 
+    /// <summary>Собирает файл иконки из готовых кадров.</summary>
+    /// <param name="frames">Кадры в порядке записи.</param>
+    /// <exception cref="ArgumentException">Кадров нет или их больше 255.</exception>
     public static byte[] Build(IReadOnlyList<IcoFrame> frames)
     {
         if (frames.Count == 0)
@@ -31,8 +40,8 @@ internal static class IcoWriter
         var buffer = new byte[total];
         var span = buffer.AsSpan();
 
-        BinaryPrimitives.WriteUInt16LittleEndian(span, 0);                 // reserved
-        BinaryPrimitives.WriteUInt16LittleEndian(span[2..], 1);            // 1 = icon
+        BinaryPrimitives.WriteUInt16LittleEndian(span, 0);                 // зарезервировано
+        BinaryPrimitives.WriteUInt16LittleEndian(span[2..], 1);            // 1 = иконка
         BinaryPrimitives.WriteUInt16LittleEndian(span[4..], (ushort)frames.Count);
 
         var offset = HeaderSize + EntrySize * frames.Count;
@@ -43,10 +52,10 @@ internal static class IcoWriter
 
             entry[0] = frame.Width >= 256 ? (byte)0 : (byte)frame.Width;
             entry[1] = frame.Height >= 256 ? (byte)0 : (byte)frame.Height;
-            entry[2] = 0;                                                  // palette size
-            entry[3] = 0;                                                  // reserved
-            BinaryPrimitives.WriteUInt16LittleEndian(entry[4..], 1);        // colour planes
-            BinaryPrimitives.WriteUInt16LittleEndian(entry[6..], 32);       // bits per pixel
+            entry[2] = 0;                                                  // размер палитры
+            entry[3] = 0;                                                  // зарезервировано
+            BinaryPrimitives.WriteUInt16LittleEndian(entry[4..], 1);        // цветовые плоскости
+            BinaryPrimitives.WriteUInt16LittleEndian(entry[6..], 32);       // бит на пиксель
             BinaryPrimitives.WriteInt32LittleEndian(entry[8..], frame.Data.Length);
             BinaryPrimitives.WriteInt32LittleEndian(entry[12..], offset);
 
@@ -63,6 +72,8 @@ internal static class IcoWriter
         return buffer;
     }
 
+    /// <summary>Кодирует кадр как PNG.</summary>
+    /// <exception cref="InvalidOperationException">Кодирование не удалось.</exception>
     public static byte[] EncodePng(SKBitmap bitmap)
     {
         using var image = SKImage.FromBitmap(bitmap);
@@ -73,8 +84,8 @@ internal static class IcoWriter
     }
 
     /// <summary>
-    /// Encodes a 32-bit bottom-up DIB frame. The height stored in the header is doubled because
-    /// the format keeps the colour bitmap and the 1-bit AND mask in a single block.
+    /// Кодирует 32-битный DIB-кадр с обратным порядком строк. Высота в заголовке удваивается,
+    /// потому что формат хранит цветовой битмап и 1-битную AND-маску одним блоком.
     /// </summary>
     public static byte[] EncodeDib(SKBitmap bitmap)
     {
@@ -96,7 +107,7 @@ internal static class IcoWriter
         BinaryPrimitives.WriteInt32LittleEndian(header[16..], 0);         // BI_RGB
         BinaryPrimitives.WriteInt32LittleEndian(header[20..], xorSize + maskSize);
 
-        var pixels = bitmap.Pixels; // RGBA, top-down, unpremultiplied
+        var pixels = bitmap.Pixels; // RGBA, сверху вниз, без предумножения альфы
         var maskOffset = 40 + xorSize;
 
         for (var y = 0; y < height; y++)

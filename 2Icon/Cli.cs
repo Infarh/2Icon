@@ -4,22 +4,42 @@ using SkiaSharp;
 
 namespace TwoIcon;
 
+/// <summary>Параметры командной строки, разобранные из аргументов процесса.</summary>
 internal sealed class CliOptions
 {
+    /// <summary>Входные файлы, которые нужно преобразовать.</summary>
     public List<string> Inputs { get; } = [];
+
+    /// <summary>Выходной файл или существующий каталог; <see langword="null"/> — писать рядом с входными файлами.</summary>
     public string? Output { get; set; }
+
+    /// <summary>Размеры кадров в пикселях.</summary>
     public int[] Sizes { get; set; } = [16, 24, 32, 48, 64, 128, 256];
+
+    /// <summary>Цвет заливки под изображением.</summary>
     public SKColor Background { get; set; } = SKColors.Transparent;
+
+    /// <summary>Отступ вокруг изображения как доля размера кадра (0..0.45).</summary>
     public float Padding { get; set; }
+
+    /// <summary>Способ вписывания изображения в квадратный кадр.</summary>
     public FitMode Fit { get; set; } = FitMode.Contain;
+
+    /// <summary>Принудительный формат кадров; <see langword="null"/> — DIB до 256 px, PNG для 256 px.</summary>
     public FrameFormat? ForcedFormat { get; set; }
+
+    /// <summary>Выводить дополнительную информацию о ходе обработки.</summary>
     public bool Verbose { get; set; }
 }
 
+/// <summary>Разбор аргументов командной строки и запуск преобразования.</summary>
 internal static class Cli
 {
     private const string ProductName = "2Icon";
 
+    /// <summary>Точка входа CLI.</summary>
+    /// <param name="args">Аргументы командной строки без имени исполняемого файла.</param>
+    /// <returns>Код выхода процесса: 0 — успех, 1 — ошибки при обработке, 2 — неверные аргументы.</returns>
     public static int Run(string[] args)
     {
         if (args.Length == 0 || args.Contains("-h") || args.Contains("--help") || args.Contains("-?"))
@@ -67,6 +87,10 @@ internal static class Cli
         return failures == 0 ? 0 : 1;
     }
 
+    /// <summary>Преобразует один входной файл в <c>.ico</c> и сообщает результат.</summary>
+    /// <param name="input">Путь к исходному изображению.</param>
+    /// <param name="options">Параметры запуска.</param>
+    /// <param name="produced">Уже записанные в этом запуске файлы — для предупреждения о перезаписи.</param>
     private static void Convert(string input, CliOptions options, HashSet<string> produced)
     {
         var outputPath = ResolveOutputPath(input, options);
@@ -102,11 +126,13 @@ internal static class Cli
         Console.WriteLine($"{outputPath}  [{sizeList}]  {new FileInfo(outputPath).Length:N0} bytes");
     }
 
+    /// <summary>Определяет, задан ли путь как каталог (существующий или с завершающим разделителем).</summary>
     private static bool IsDirectory(string path) =>
         Directory.Exists(path) ||
         path.EndsWith(Path.DirectorySeparatorChar) ||
         path.EndsWith(Path.AltDirectorySeparatorChar);
 
+    /// <summary>Вычисляет путь к выходному <c>.ico</c> для входного файла.</summary>
     private static string ResolveOutputPath(string input, CliOptions options)
     {
         var defaultName = Path.GetFileNameWithoutExtension(input) + ".ico";
@@ -119,6 +145,8 @@ internal static class Cli
             : options.Output;
     }
 
+    /// <summary>Разбирает аргументы командной строки в <see cref="CliOptions"/>.</summary>
+    /// <exception cref="ArgumentException">Аргументы некорректны или входной файл не найден.</exception>
     private static CliOptions Parse(string[] args)
     {
         var options = new CliOptions();
@@ -199,6 +227,7 @@ internal static class Cli
         return options;
     }
 
+    /// <summary>Разбирает список размеров, разделённых запятыми, точками с запятой или пробелами.</summary>
     private static int[] ParseSizes(string value)
     {
         var sizes = new SortedSet<int>();
@@ -220,6 +249,7 @@ internal static class Cli
         return [.. sizes];
     }
 
+    /// <summary>Разбирает отступ: доля кадра (<c>0.1</c>) или проценты (<c>10%</c>).</summary>
     private static float ParsePadding(string value)
     {
         if (!float.TryParse(value.TrimEnd('%'), NumberStyles.Float, CultureInfo.InvariantCulture, out var padding))
@@ -234,6 +264,7 @@ internal static class Cli
         return padding;
     }
 
+    /// <summary>Разбирает режим вписывания изображения в кадр.</summary>
     private static FitMode ParseFit(string value) => value.ToLowerInvariant() switch
     {
         "contain" or "fit" => FitMode.Contain,
@@ -242,6 +273,7 @@ internal static class Cli
         _ => throw new ArgumentException($"Unknown fit mode '{value}'; use contain, cover or stretch."),
     };
 
+    /// <summary>Разбирает цвет: имя, <c>#RGB</c>, <c>#RRGGBB</c> или <c>#AARRGGBB</c>.</summary>
     private static SKColor ParseColor(string value)
     {
         var text = value.Trim();
@@ -272,6 +304,7 @@ internal static class Cli
         throw new ArgumentException($"'{value}' is not a valid colour; use a name, #RRGGBB or #AARRGGBB.");
     }
 
+    /// <summary>Выводит справку по использованию утилиты.</summary>
     private static void PrintUsage(TextWriter writer)
     {
         var text = new StringBuilder()

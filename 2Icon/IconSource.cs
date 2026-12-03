@@ -3,24 +3,36 @@ using SkiaSharp;
 
 namespace TwoIcon;
 
+/// <summary>Способ вписывания изображения в квадратный кадр.</summary>
 internal enum FitMode
 {
+    /// <summary>Вписать целиком, сохраняя пропорции (поле остаётся пустым).</summary>
     Contain,
+
+    /// <summary>Заполнить кадр, сохраняя пропорции (края обрезаются).</summary>
     Cover,
+
+    /// <summary>Растянуть на весь кадр, не сохраняя пропорции.</summary>
     Stretch,
 }
 
-/// <summary>Loads a source image and renders square icon frames from it.</summary>
+/// <summary>Загружает исходное изображение и рисует из него квадратные кадры иконки.</summary>
 internal abstract class IconSource : IDisposable
 {
-    /// <summary>Width / height of the source artwork.</summary>
+    /// <summary>Отношение ширины исходного изображения к его высоте.</summary>
     public abstract float AspectRatio { get; }
 
-    /// <summary>Draws the source centred in <paramref name="destination"/>.</summary>
+    /// <summary>Рисует изображение по центру области <paramref name="destination"/>.</summary>
+    /// <param name="canvas">Канва, на которую выполняется рисование.</param>
+    /// <param name="destination">Прямоугольник, в который вписывается изображение.</param>
+    /// <param name="sampling">Настройки интерполяции при масштабировании.</param>
     public abstract void Draw(SKCanvas canvas, SKRect destination, SKSamplingOptions sampling);
 
+    /// <summary>Освобождает ресурсы исходного изображения.</summary>
     public abstract void Dispose();
 
+    /// <summary>Загружает изображение по пути, выбирая реализацию по расширению файла.</summary>
+    /// <exception cref="NotSupportedException">Расширение файла не поддерживается.</exception>
     public static IconSource Load(string path)
     {
         var extension = Path.GetExtension(path).ToLowerInvariant();
@@ -41,20 +53,24 @@ internal abstract class IconSource : IDisposable
     }
 }
 
+/// <summary>Растровое изображение (PNG, BMP, JPEG, GIF, WebP, ICO), декодированное в SkiaSharp.</summary>
 internal sealed class BitmapIconSource(SKBitmap bitmap) : IconSource
 {
     private static readonly SKSamplingOptions ResampleQuality = new(SKCubicResampler.Mitchell);
 
     private readonly SKBitmap _bitmap = bitmap;
 
+    /// <inheritdoc />
     public override float AspectRatio => (float)_bitmap.Width / _bitmap.Height;
 
+    /// <summary>Декодирует растровое изображение из потока.</summary>
+    /// <exception cref="InvalidDataException">Данные не являются читаемым растровым изображением.</exception>
     public static BitmapIconSource Load(Stream stream)
     {
         var bitmap = SKBitmap.Decode(stream)
             ?? throw new InvalidDataException("The file is not a readable raster image.");
 
-        // Skia composites and filters in premultiplied alpha, so normalise unusual sources once.
+        // Skia работает с предумноженной альфой, поэтому необычные источники приводим к ней сразу.
         if (bitmap.AlphaType is SKAlphaType.Unpremul)
         {
             var normalized = ToPremultiplied(bitmap);
@@ -68,6 +84,7 @@ internal sealed class BitmapIconSource(SKBitmap bitmap) : IconSource
         return new BitmapIconSource(bitmap);
     }
 
+    /// <summary>Перерисовывает изображение с предумноженной альфой.</summary>
     private static SKBitmap ToPremultiplied(SKBitmap source)
     {
         var target = new SKBitmap(new SKImageInfo(source.Width, source.Height, SKColorType.Rgba8888, SKAlphaType.Premul));
@@ -78,6 +95,7 @@ internal sealed class BitmapIconSource(SKBitmap bitmap) : IconSource
         return target;
     }
 
+    /// <inheritdoc />
     public override void Draw(SKCanvas canvas, SKRect destination, SKSamplingOptions sampling)
     {
         using var prepared = Downscale((int)Math.Round(destination.Width), (int)Math.Round(destination.Height));
@@ -86,9 +104,9 @@ internal sealed class BitmapIconSource(SKBitmap bitmap) : IconSource
     }
 
     /// <summary>
-    /// Halves the bitmap until it is at most twice the target size. A single huge reduction
-    /// samples far fewer source pixels than the result has, which produces aliasing; the
-    /// repeated halving keeps every intermediate step well sampled.
+    /// Уменьшает изображение вдвое, пока оно не станет не более чем вдвое больше целевого размера.
+    /// Одно резкое уменьшение опрашивает меньше пикселей источника, чем есть в результате, и даёт
+    /// ступенчатые края; последовательное деление пополам сохраняет достаточную выборку на каждом шаге.
     /// </summary>
     private SKBitmap? Downscale(int targetWidth, int targetHeight)
     {
@@ -121,16 +139,21 @@ internal sealed class BitmapIconSource(SKBitmap bitmap) : IconSource
         return owned;
     }
 
+    /// <summary>Освобождает декодированное растровое изображение.</summary>
     public override void Dispose() => _bitmap.Dispose();
 }
 
+/// <summary>SVG-документ, который растрируется заново для каждого размера кадра.</summary>
 internal sealed class SvgIconSource(SKSvg svg, SKRect bounds) : IconSource
 {
     private readonly SKSvg _svg = svg;
     private readonly SKRect _bounds = bounds;
 
+    /// <inheritdoc />
     public override float AspectRatio => _bounds.Width / _bounds.Height;
 
+    /// <summary>Загружает SVG-документ из потока.</summary>
+    /// <exception cref="InvalidDataException">Документ не читается или не имеет размеров.</exception>
     public static SvgIconSource Load(Stream stream)
     {
         var svg = new SKSvg();
@@ -156,6 +179,7 @@ internal sealed class SvgIconSource(SKSvg svg, SKRect bounds) : IconSource
         return new SvgIconSource(svg, bounds);
     }
 
+    /// <inheritdoc />
     public override void Draw(SKCanvas canvas, SKRect destination, SKSamplingOptions sampling)
     {
         var picture = _svg.Picture;
@@ -171,12 +195,19 @@ internal sealed class SvgIconSource(SKSvg svg, SKRect bounds) : IconSource
         canvas.Restore();
     }
 
+    /// <summary>Освобождает загруженный SVG-документ.</summary>
     public override void Dispose() => _svg.Dispose();
 }
 
-/// <summary>Turns a source image into square icon frames at the requested sizes.</summary>
+/// <summary>Преобразует исходное изображение в квадратные кадры иконки нужных размеров.</summary>
 internal static class IconRenderer
 {
+    /// <summary>Рисует один квадратный кадр заданного размера.</summary>
+    /// <param name="source">Исходное изображение.</param>
+    /// <param name="size">Сторона кадра в пикселях.</param>
+    /// <param name="fit">Способ вписывания изображения в кадр.</param>
+    /// <param name="padding">Отступ вокруг изображения как доля стороны кадра.</param>
+    /// <param name="background">Цвет заливки; прозрачный цвет оставляет фон пустым.</param>
     public static SKBitmap Render(IconSource source, int size, FitMode fit, float padding, SKColor background)
     {
         var info = new SKImageInfo(size, size, SKColorType.Rgba8888, SKAlphaType.Premul);
@@ -200,6 +231,7 @@ internal static class IconRenderer
         return bitmap;
     }
 
+    /// <summary>Вычисляет прямоугольник, в который вписывается изображение с учётом режима и пропорций.</summary>
     private static SKRect Place(float aspectRatio, SKRect box, FitMode fit)
     {
         if (fit == FitMode.Stretch)
@@ -211,7 +243,7 @@ internal static class IconRenderer
 
         if (widerThanBox == (fit == FitMode.Contain))
         {
-            // Constrain by width: "contain" on a wide source, or "cover" on a tall one.
+            // Ограничиваем по ширине: "contain" для широкого источника или "cover" для высокого.
             width = box.Width;
             height = width / aspectRatio;
         }
